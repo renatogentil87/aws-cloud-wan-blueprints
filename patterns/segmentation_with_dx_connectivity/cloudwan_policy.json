@@ -1,0 +1,94 @@
+{
+  "version": "2025.11",
+  "core-network-configuration": {
+    "vpn-ecmp-support": true,
+    "asn-ranges": ["64520-64530"],
+    "edge-locations": [
+      { "location": "us-east-1" },
+      { "location": "ca-central-1" },
+      { "location": "eu-west-1" }
+    ]
+  },
+  "segments": [
+    {
+      "name": "prod",
+      "require-attachment-acceptance": false,
+      "isolate-attachments": false
+    },
+    {
+      "name": "dev",
+      "require-attachment-acceptance": false,
+      "isolate-attachments": true
+    },
+    {
+      "name": "hybrid",
+      "require-attachment-acceptance": false,
+      "isolate-attachments": false
+    }
+  ],
+  "segment-actions": [
+    {
+      "action": "share",
+      "mode": "attachment-route",
+      "segment": "hybrid",
+      "share-with": ["prod"]
+    },
+    {
+      "action": "share",
+      "mode": "attachment-route",
+      "segment": "prod",
+      "share-with": ["hybrid"]
+    }
+  ],
+  "attachment-policies": [
+    {
+      "rule-number": 100,
+      "condition-logic": "or",
+      "conditions": [
+        {
+          "type": "tag-value",
+          "operator": "equals",
+          "key": "segment",
+          "value": "prod"
+        }
+      ],
+      "action": {
+        "association-method": "constant",
+        "segment": "prod"
+      }
+    },
+    {
+      "rule-number": 200,
+      "condition-logic": "or",
+      "conditions": [
+        {
+          "type": "tag-value",
+          "operator": "equals",
+          "key": "segment",
+          "value": "dev"
+        }
+      ],
+      "action": {
+        "association-method": "constant",
+        "segment": "dev"
+      }
+    },
+    {
+      "rule-number": 300,
+      "condition-logic": "or",
+      "conditions": [
+        {
+          "type": "tag-value",
+          "operator": "equals",
+          "key": "segment",
+          "value": "hybrid"
+        }
+      ],
+      "action": {
+        "association-method": "constant",
+        "segment": "hybrid"
+      }
+    }
+  ],
+  "network-function-groups": []
+}

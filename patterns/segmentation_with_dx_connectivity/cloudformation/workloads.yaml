@@ -1,0 +1,249 @@
+AWSTemplateFormatVersion: 2010-09-09
+Description: AWS Cloud WAN Segmentation with DX Connectivity (VPCs & workloads)
+
+Parameters:
+  CoreNetworkArn:
+    Type: String
+  CoreNetworkId:
+    Type: String
+
+Mappings:
+  ProdVpcCIDR:
+    us-east-1:
+      CIDR: 10.0.0.0/16
+      PrivateSubneta: 10.0.1.0/24
+      PrivateSubnetb: 10.0.2.0/24
+      CWANSubneta: 10.0.10.0/28
+      CWANSubnetb: 10.0.10.16/28
+    ca-central-1:
+      CIDR: 10.10.0.0/16
+      PrivateSubneta: 10.10.1.0/24
+      PrivateSubnetb: 10.10.2.0/24
+      CWANSubneta: 10.10.10.0/28
+      CWANSubnetb: 10.10.10.16/28
+    eu-west-1:
+      CIDR: 10.20.0.0/16
+      PrivateSubneta: 10.20.1.0/24
+      PrivateSubnetb: 10.20.2.0/24
+      CWANSubneta: 10.20.10.0/28
+      CWANSubnetb: 10.20.10.16/28
+  DevVpcCIDR:
+    us-east-1:
+      CIDR: 10.1.0.0/16
+      PrivateSubneta: 10.1.1.0/24
+      PrivateSubnetb: 10.1.2.0/24
+      CWANSubneta: 10.1.10.0/28
+      CWANSubnetb: 10.1.10.16/28
+    ca-central-1:
+      CIDR: 10.11.0.0/16
+      PrivateSubneta: 10.11.1.0/24
+      PrivateSubnetb: 10.11.2.0/24
+      CWANSubneta: 10.11.10.0/28
+      CWANSubnetb: 10.11.10.16/28
+    eu-west-1:
+      CIDR: 10.21.0.0/16
+      PrivateSubneta: 10.21.1.0/24
+      PrivateSubnetb: 10.21.2.0/24
+      CWANSubneta: 10.21.10.0/28
+      CWANSubnetb: 10.21.10.16/28
+
+Resources:
+  # ---------- PRODUCTION VPC ----------
+  ProductionVPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !FindInMap [ProdVpcCIDR, !Ref "AWS::Region", CIDR]
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - Key: Name
+          Value: !Sub "prod-vpc-${AWS::Region}"
+
+  ProdPrivateSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref ProductionVPC
+      CidrBlock: !FindInMap [ProdVpcCIDR, !Ref "AWS::Region", PrivateSubneta]
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      Tags:
+        - Key: Name
+          Value: !Sub "prod-private-a-${AWS::Region}"
+
+  ProdPrivateSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref ProductionVPC
+      CidrBlock: !FindInMap [ProdVpcCIDR, !Ref "AWS::Region", PrivateSubnetb]
+      AvailabilityZone: !Select [1, !GetAZs ""]
+      Tags:
+        - Key: Name
+          Value: !Sub "prod-private-b-${AWS::Region}"
+
+  ProdCWANSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref ProductionVPC
+      CidrBlock: !FindInMap [ProdVpcCIDR, !Ref "AWS::Region", CWANSubneta]
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      Tags:
+        - Key: Name
+          Value: !Sub "prod-cwan-a-${AWS::Region}"
+
+  ProdCWANSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref ProductionVPC
+      CidrBlock: !FindInMap [ProdVpcCIDR, !Ref "AWS::Region", CWANSubnetb]
+      AvailabilityZone: !Select [1, !GetAZs ""]
+      Tags:
+        - Key: Name
+          Value: !Sub "prod-cwan-b-${AWS::Region}"
+
+  ProdRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref ProductionVPC
+      Tags:
+        - Key: Name
+          Value: !Sub "prod-private-rt-${AWS::Region}"
+
+  ProdSubnetARouteTableAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref ProdPrivateSubnetA
+      RouteTableId: !Ref ProdRouteTable
+
+  ProdSubnetBRouteTableAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref ProdPrivateSubnetB
+      RouteTableId: !Ref ProdRouteTable
+
+  ProdCWANAttachment:
+    Type: AWS::NetworkManager::VpcAttachment
+    Properties:
+      CoreNetworkId: !Ref CoreNetworkId
+      VpcArn: !Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:vpc/${ProductionVPC}"
+      SubnetArns:
+        - !Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:subnet/${ProdCWANSubnetA}"
+        - !Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:subnet/${ProdCWANSubnetB}"
+      Tags:
+        - Key: Name
+          Value: !Sub "prod-cwan-attachment-${AWS::Region}"
+        - Key: segment
+          Value: prod
+
+  ProdDefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: ProdCWANAttachment
+    Properties:
+      RouteTableId: !Ref ProdRouteTable
+      DestinationCidrBlock: "0.0.0.0/0"
+      CoreNetworkArn: !Ref CoreNetworkArn
+
+  # ---------- DEVELOPMENT VPC ----------
+  DevelopmentVPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !FindInMap [DevVpcCIDR, !Ref "AWS::Region", CIDR]
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - Key: Name
+          Value: !Sub "dev-vpc-${AWS::Region}"
+
+  DevPrivateSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref DevelopmentVPC
+      CidrBlock: !FindInMap [DevVpcCIDR, !Ref "AWS::Region", PrivateSubneta]
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      Tags:
+        - Key: Name
+          Value: !Sub "dev-private-a-${AWS::Region}"
+
+  DevPrivateSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref DevelopmentVPC
+      CidrBlock: !FindInMap [DevVpcCIDR, !Ref "AWS::Region", PrivateSubnetb]
+      AvailabilityZone: !Select [1, !GetAZs ""]
+      Tags:
+        - Key: Name
+          Value: !Sub "dev-private-b-${AWS::Region}"
+
+  DevCWANSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref DevelopmentVPC
+      CidrBlock: !FindInMap [DevVpcCIDR, !Ref "AWS::Region", CWANSubneta]
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      Tags:
+        - Key: Name
+          Value: !Sub "dev-cwan-a-${AWS::Region}"
+
+  DevCWANSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref DevelopmentVPC
+      CidrBlock: !FindInMap [DevVpcCIDR, !Ref "AWS::Region", CWANSubnetb]
+      AvailabilityZone: !Select [1, !GetAZs ""]
+      Tags:
+        - Key: Name
+          Value: !Sub "dev-cwan-b-${AWS::Region}"
+
+  DevRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref DevelopmentVPC
+      Tags:
+        - Key: Name
+          Value: !Sub "dev-private-rt-${AWS::Region}"
+
+  DevSubnetARouteTableAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref DevPrivateSubnetA
+      RouteTableId: !Ref DevRouteTable
+
+  DevSubnetBRouteTableAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref DevPrivateSubnetB
+      RouteTableId: !Ref DevRouteTable
+
+  DevCWANAttachment:
+    Type: AWS::NetworkManager::VpcAttachment
+    Properties:
+      CoreNetworkId: !Ref CoreNetworkId
+      VpcArn: !Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:vpc/${DevelopmentVPC}"
+      SubnetArns:
+        - !Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:subnet/${DevCWANSubnetA}"
+        - !Sub "arn:aws:ec2:${AWS::Region}:${AWS::AccountId}:subnet/${DevCWANSubnetB}"
+      Tags:
+        - Key: Name
+          Value: !Sub "dev-cwan-attachment-${AWS::Region}"
+        - Key: segment
+          Value: dev
+
+  DevDefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: DevCWANAttachment
+    Properties:
+      RouteTableId: !Ref DevRouteTable
+      DestinationCidrBlock: "0.0.0.0/0"
+      CoreNetworkArn: !Ref CoreNetworkArn
+
+Outputs:
+  ProdVpcId:
+    Description: Production VPC ID.
+    Value: !Ref ProductionVPC
+  DevVpcId:
+    Description: Development VPC ID.
+    Value: !Ref DevelopmentVPC
+  ProdAttachmentId:
+    Description: Production Cloud WAN Attachment ID.
+    Value: !Ref ProdCWANAttachment
+  DevAttachmentId:
+    Description: Development Cloud WAN Attachment ID.
+    Value: !Ref DevCWANAttachment

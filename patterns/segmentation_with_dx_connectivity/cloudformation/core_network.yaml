@@ -1,0 +1,152 @@
+AWSTemplateFormatVersion: 2010-09-09
+Description: AWS Cloud WAN Segmentation with DX Connectivity (Global & Core Network + DX Gateway)
+
+Parameters:
+  DxConnectionId:
+    Type: String
+    Description: Existing Direct Connect connection ID for Transit VIF creation.
+  DxGatewayAsn:
+    Type: Number
+    Default: 64512
+    Description: ASN for the Direct Connect Gateway.
+  CustomerBgpAsn:
+    Type: Number
+    Default: 65001
+    Description: Customer-side BGP ASN for the Transit VIF.
+  DxVlan:
+    Type: Number
+    Default: 100
+    Description: VLAN ID for the Transit Virtual Interface.
+  DxAmazonAddress:
+    Type: String
+    Default: "169.254.100.1/30"
+    Description: Amazon-side BGP peering IP (CIDR notation).
+  DxCustomerAddress:
+    Type: String
+    Default: "169.254.100.2/30"
+    Description: Customer-side BGP peering IP (CIDR notation).
+
+Resources:
+  # ---------- CLOUD WAN ----------
+  GlobalNetwork:
+    Type: AWS::NetworkManager::GlobalNetwork
+    Properties:
+      Description: Global Network - Segmentation with DX
+      Tags:
+        - Key: Name
+          Value: global-network-segmentation-dx
+
+  CoreNetwork:
+    Type: AWS::NetworkManager::CoreNetwork
+    Properties:
+      Description: Core Network - Segmentation with DX
+      GlobalNetworkId: !Ref GlobalNetwork
+      Tags:
+        - Key: Name
+          Value: core-network-segmentation-dx
+      PolicyDocument:
+        version: "2025.11"
+        core-network-configuration:
+          vpn-ecmp-support: true
+          asn-ranges:
+            - 64520-64530
+          edge-locations:
+            - location: us-east-1
+            - location: ca-central-1
+            - location: eu-west-1
+        segments:
+          - name: prod
+            require-attachment-acceptance: false
+            isolate-attachments: false
+          - name: dev
+            require-attachment-acceptance: false
+            isolate-attachments: true
+          - name: hybrid
+            require-attachment-acceptance: false
+            isolate-attachments: false
+        segment-actions:
+          - action: share
+            mode: attachment-route
+            segment: hybrid
+            share-with:
+              - prod
+          - action: share
+            mode: attachment-route
+            segment: prod
+            share-with:
+              - hybrid
+        attachment-policies:
+          - rule-number: 100
+            condition-logic: or
+            conditions:
+              - type: tag-value
+                operator: equals
+                key: segment
+                value: prod
+            action:
+              association-method: constant
+              segment: prod
+          - rule-number: 200
+            condition-logic: or
+            conditions:
+              - type: tag-value
+                operator: equals
+                key: segment
+                value: dev
+            action:
+              association-method: constant
+              segment: dev
+          - rule-number: 300
+            condition-logic: or
+            conditions:
+              - type: tag-value
+                operator: equals
+                key: segment
+                value: hybrid
+            action:
+              association-method: constant
+              segment: hybrid
+        network-function-groups: []
+
+  # ---------- DIRECT CONNECT GATEWAY ----------
+  DxGateway:
+    Type: AWS::DirectConnect::DirectConnectGateway
+    Properties:
+      DirectConnectGatewayName: dx-gateway-segmentation-dx
+      AmazonSideAsn: !Ref DxGatewayAsn
+
+  # Transit VIF
+  TransitVIF:
+    Type: AWS::DirectConnect::TransitVirtualInterface
+    Properties:
+      ConnectionId: !Ref DxConnectionId
+      DirectConnectGatewayId: !Ref DxGateway
+      VirtualInterfaceName: transit-vif-segmentation-dx
+      Vlan: !Ref DxVlan
+      Asn: !Ref CustomerBgpAsn
+      AmazonAddress: !Ref DxAmazonAddress
+      CustomerAddress: !Ref DxCustomerAddress
+      AddressFamily: ipv4
+      Tags:
+        - Key: Name
+          Value: transit-vif-segmentation-dx
+
+  # DX Gateway association with Core Network
+  DxGatewayAssociation:
+    Type: AWS::DirectConnect::DirectConnectGatewayAssociation
+    Properties:
+      DirectConnectGatewayId: !Ref DxGateway
+      GatewayId: !GetAtt CoreNetwork.CoreNetworkId
+      AllowedPrefixes:
+        - Cidr: "10.0.0.0/8"
+
+Outputs:
+  CoreNetworkId:
+    Description: Core Network ID.
+    Value: !GetAtt CoreNetwork.CoreNetworkId
+  CoreNetworkArn:
+    Description: Core Network ARN.
+    Value: !GetAtt CoreNetwork.CoreNetworkArn
+  DxGatewayId:
+    Description: Direct Connect Gateway ID.
+    Value: !Ref DxGateway
